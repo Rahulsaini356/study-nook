@@ -167,13 +167,25 @@ create table if not exists public.authorized_owner (
 
 alter table public.authorized_owner enable row level security;
 
--- Helper function used in all RLS policies below.
+-- Read-only RLS policy: only a signed-in user matching owner_email can see the row;
+-- nobody can insert/update/delete via the API, and non-owners see zero rows.
+drop policy if exists "Owner can verify own email" on public.authorized_owner;
+create policy "Owner can verify own email"
+  on public.authorized_owner
+  for select
+  to authenticated
+  using (
+    lower(owner_email) = lower(coalesce(auth.jwt()->>'email', ''))
+    and (owner_user_id is null or owner_user_id = auth.uid())
+  );
+
+-- Helper function (SECURITY INVOKER) used in all RLS policies below.
 -- Once you insert your owner email into public.authorized_owner, NO other user can read/write any row.
 create or replace function public.is_authorized_owner()
 returns boolean
 language sql
 stable
-security definer
+security invoker
 set search_path = public
 as $$
   select exists (
@@ -183,6 +195,9 @@ as $$
       and (ao.owner_user_id is null or ao.owner_user_id = auth.uid())
   );
 $$;
+
+revoke all on function public.is_authorized_owner() from public, anon;
+grant execute on function public.is_authorized_owner() to authenticated;
 
 -- Enable Row-Level Security on all tables
 alter table public.study_settings enable row level security;

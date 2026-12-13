@@ -16,6 +16,7 @@ import {
 import {
   formatShortDate,
   getCalendarDayNumber,
+  hasSplitMultiPartLectures,
   isLectureBacklog,
   isSunday,
 } from '@/lib/date-utils';
@@ -148,6 +149,34 @@ export function LectureTrackerSection() {
   }, [db.lectures, subjectFilter, chapterFilter, statusFilter, search, sortBy, todayISO, subjectsById]);
 
   const visibleLectures = filteredLectures.slice(0, visibleLimit);
+
+  const selectedSubjectLectures = useMemo(
+    () =>
+      subjectFilter === 'all'
+        ? []
+        : db.lectures.filter((l) => l.subject_id === subjectFilter),
+    [db.lectures, subjectFilter]
+  );
+
+  const unscheduledInSubjectCount = useMemo(
+    () => selectedSubjectLectures.filter((l) => !l.scheduled_date).length,
+    [selectedSubjectLectures]
+  );
+
+  const selectedSubjectHasSplitParts = useMemo(
+    () => hasSplitMultiPartLectures(selectedSubjectLectures),
+    [selectedSubjectLectures]
+  );
+
+  const selectedSubjectHasMultiPartGroups = useMemo(() => {
+    if (selectedSubjectLectures.length === 0) return false;
+    const nums = new Set(
+      selectedSubjectLectures
+        .map((l) => l.lecture_number.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    return nums.size > 0 && nums.size < selectedSubjectLectures.length;
+  }, [selectedSubjectLectures]);
 
   function openNewLectureModal() {
     setEditingId(null);
@@ -311,7 +340,64 @@ export function LectureTrackerSection() {
           </div>
 
           {subjectFilter !== 'all' ? (
-            <SoftButton
+            <div className="flex flex-wrap items-center gap-2">
+              {unscheduledInSubjectCount > 0 ? (
+                <SoftButton
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    void dispatch(
+                      {
+                        type: 'auto_schedule_subject',
+                        subject_id: subjectFilter,
+                        only_unscheduled: true,
+                      },
+                      'Assigned Mon–Sat dates (grouping multi-part lectures per day) ♡'
+                    )
+                  }
+                >
+                  <CalendarClock className="h-4 w-4" /> Auto-Schedule Unscheduled (Mon–Sat)
+                </SoftButton>
+              ) : null}
+
+              {selectedSubjectHasSplitParts || selectedSubjectHasMultiPartGroups ? (
+                <SoftButton
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    if (
+                      selectedSubjectHasSplitParts ||
+                      window.confirm(
+                        'Re-schedule this entire subject Mon–Sat so all parts of the same Lecture # land on the same day?'
+                      )
+                    ) {
+                      void dispatch(
+                        {
+                          type: 'auto_schedule_subject',
+                          subject_id: subjectFilter,
+                          only_unscheduled: false,
+                        },
+                        'Grouped all lecture parts onto one schedule day per Lecture # ♡'
+                      );
+                    }
+                  }}
+                >
+                  <CalendarClock className="h-4 w-4" />{' '}
+                  {selectedSubjectHasSplitParts
+                    ? 'Fix Split Parts (Group Same Lecture #)'
+                    : 'Re-Schedule by Lecture # (Mon–Sat)'}
+                </SoftButton>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {subjectFilter !== 'all' && selectedSubjectHasSplitParts ? (
+          <div className="mt-3 rounded-2xl bg-[#FCE8EE] border border-[#E3A8BB] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A172D]">
+            <span>
+              Some multi-part lectures (e.g. Part 1 &amp; Part 2 of the same Lecture #) are currently scheduled on different days.
+            </span>
+            <button
               type="button"
               disabled={saving}
               onClick={() =>
@@ -319,16 +405,17 @@ export function LectureTrackerSection() {
                   {
                     type: 'auto_schedule_subject',
                     subject_id: subjectFilter,
-                    only_unscheduled: true,
+                    only_unscheduled: false,
                   },
-                  'Assigned Mon–Sat dates to unscheduled lectures ♡'
+                  'Grouped all lecture parts onto one schedule day per Lecture # ♡'
                 )
               }
+              className="rounded-xl bg-[#B84A6E] text-white px-3 py-1.5 text-xs font-semibold hover:bg-[#9D3B5B] transition-colors"
             >
-              <CalendarClock className="h-4 w-4" /> Auto-Schedule Unscheduled (Mon–Sat)
-            </SoftButton>
-          ) : null}
-        </div>
+              Group Same Lecture Parts Together ♡
+            </button>
+          </div>
+        ) : null}
 
         {/* Search / Chapter / Status / Sort bar */}
         <div className="mt-3 pt-3 border-t border-[#E2D4C8] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">

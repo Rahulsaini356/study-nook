@@ -13,6 +13,10 @@ import type {
   WeeklyTask,
 } from '@/types/study-nook';
 import {
+  computeGroupedSubjectSchedule,
+  hasSplitMultiPartLectures,
+} from './date-utils';
+import {
   createDefaultDatabase,
   DEFAULT_NOTIFICATION_SETTINGS,
   DEFAULT_SUBJECTS,
@@ -248,6 +252,56 @@ export async function loadSupabaseDatabase(
       const { error: dErr } = await supabase.from('doubts').insert(seedDoubts);
       if (dErr) throw new Error(dErr.message);
       doubts = seedDoubts;
+    }
+  }
+
+  const advAccSubject = subjects.find(
+    (s) => s.slug === 'advanced-accounting' || s.id.endsWith('subj-adv-acc')
+  );
+  if (advAccSubject) {
+    const accLectures = lectures
+      .filter((l) => l.subject_id === advAccSubject.id)
+      .sort((a, b) => a.sequence_order - b.sequence_order);
+    const firstPart1 = accLectures[0];
+    const firstPart2 = accLectures[1];
+    if (
+      firstPart1 &&
+      firstPart2 &&
+      firstPart1.lecture_number === '01' &&
+      firstPart2.lecture_number === '01' &&
+      firstPart1.lecture_schedule_day === 1 &&
+      firstPart2.lecture_schedule_day === 2 &&
+      hasSplitMultiPartLectures(accLectures)
+    ) {
+      const grouped = computeGroupedSubjectSchedule(
+        accLectures,
+        advAccSubject.schedule_start_date,
+        false
+      );
+      const nowIso = new Date().toISOString();
+      const updatedAccRows: Lecture[] = [];
+      lectures = lectures.map((lec) => {
+        const assigned = grouped.get(lec.id);
+        if (!assigned) return lec;
+        const nextLec: Lecture = {
+          ...lec,
+          lecture_schedule_day: assigned.lecture_schedule_day,
+          scheduled_date: assigned.scheduled_date,
+          original_scheduled_date: assigned.original_scheduled_date,
+          updated_at: nowIso,
+        };
+        updatedAccRows.push(nextLec);
+        return nextLec;
+      });
+      if (updatedAccRows.length > 0) {
+        const rows = updatedAccRows.map((item) => ({ ...item, user_id: userId }));
+        const { error: repairErr } = await supabase
+          .from('lectures')
+          .upsert(rows, { onConflict: 'id' });
+        if (repairErr) {
+          throw new Error(`lectures auto-group repair failed: ${repairErr.message}`);
+        }
+      }
     }
   }
 

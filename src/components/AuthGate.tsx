@@ -222,6 +222,10 @@ export function AuthGate() {
               <Sparkles className="h-4 w-4" />
               {busy ? 'Signing in...' : 'Sign In to Study Nook'}
             </PrimaryButton>
+
+            <p className="text-[11px] text-center text-[#5A4D48]">
+              Persistent stay-signed-in session enabled — stays logged in across browser &amp; phone restarts until you click Sign Out.
+            </p>
           </form>
         ) : (
           <form onSubmit={handleRecover} className="space-y-4">

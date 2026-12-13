@@ -209,3 +209,108 @@ export function formatMinutesToDuration(totalMinutes: number | null | undefined)
   if (mins === 0) return `${hrs}h`;
   return `${hrs}h ${mins}m`;
 }
+
+export function getLectureScheduleGroupKey(lecture: Pick<Lecture, 'id' | 'lecture_number'>): string {
+  const num = lecture.lecture_number.trim().toLowerCase();
+  return num ? `num:${num}` : `id:${lecture.id}`;
+}
+
+export interface GroupedScheduleAssignment {
+  lecture_schedule_day: number;
+  scheduled_date: string;
+  original_scheduled_date: string;
+}
+
+/**
+ * Schedules a subject's lectures Mon-Sat so multi-part entries sharing the same
+ * lecture_number (e.g. Lecture 01 Part 1 & Part 2) land on the SAME schedule day.
+ */
+export function computeGroupedSubjectSchedule(
+  subjectLectures: Lecture[],
+  subjectStartISO: string,
+  onlyUnscheduled: boolean
+): Map<string, GroupedScheduleAssignment> {
+  const sorted = [...subjectLectures].sort((a, b) => a.sequence_order - b.sequence_order);
+  const assignments = new Map<string, GroupedScheduleAssignment>();
+
+  if (onlyUnscheduled) {
+    const groupSchedule = new Map<string, { dayNum: number; dateISO: string }>();
+    let maxDay = 0;
+
+    for (const lec of sorted) {
+      if (lec.lecture_schedule_day && lec.lecture_schedule_day > maxDay) {
+        maxDay = lec.lecture_schedule_day;
+      }
+      if (lec.scheduled_date) {
+        const key = getLectureScheduleGroupKey(lec);
+        if (!groupSchedule.has(key)) {
+          const dayNum =
+            lec.lecture_schedule_day ??
+            getLectureScheduleDayNumber(lec.scheduled_date, subjectStartISO) ??
+            1;
+          groupSchedule.set(key, { dayNum, dateISO: lec.scheduled_date });
+        }
+      }
+    }
+
+    let nextDay = maxDay;
+    for (const lec of sorted) {
+      if (lec.scheduled_date) continue;
+      const key = getLectureScheduleGroupKey(lec);
+      let slot = groupSchedule.get(key);
+      if (!slot) {
+        nextDay += 1;
+        const dateISO = getDateForLectureScheduleDay(subjectStartISO, nextDay);
+        if (!dateISO) continue;
+        slot = { dayNum: nextDay, dateISO };
+        groupSchedule.set(key, slot);
+      }
+      assignments.set(lec.id, {
+        lecture_schedule_day: slot.dayNum,
+        scheduled_date: slot.dateISO,
+        original_scheduled_date: lec.original_scheduled_date ?? slot.dateISO,
+      });
+    }
+    return assignments;
+  }
+
+  const groupSchedule = new Map<string, { dayNum: number; dateISO: string }>();
+  let nextDay = 0;
+  for (const lec of sorted) {
+    const key = getLectureScheduleGroupKey(lec);
+    let slot = groupSchedule.get(key);
+    if (!slot) {
+      nextDay += 1;
+      const dateISO = getDateForLectureScheduleDay(subjectStartISO, nextDay);
+      if (!dateISO) continue;
+      slot = { dayNum: nextDay, dateISO };
+      groupSchedule.set(key, slot);
+    }
+    assignments.set(lec.id, {
+      lecture_schedule_day: slot.dayNum,
+      scheduled_date: slot.dateISO,
+      original_scheduled_date: slot.dateISO,
+    });
+  }
+  return assignments;
+}
+
+/**
+ * Returns true if multiple parts sharing the same lecture_number are scheduled
+ * across different dates (e.g. from ungrouped auto-scheduling).
+ */
+export function hasSplitMultiPartLectures(subjectLectures: Lecture[]): boolean {
+  const datesByNum = new Map<string, Set<string>>();
+  for (const lec of subjectLectures) {
+    const num = lec.lecture_number.trim().toLowerCase();
+    if (!num || !lec.scheduled_date) continue;
+    let set = datesByNum.get(num);
+    if (!set) {
+      set = new Set<string>();
+      datesByNum.set(num, set);
+    }
+    set.add(lec.scheduled_date);
+    if (set.size > 1) return true;
+  }
+  return false;
+}

@@ -10,6 +10,7 @@ import type {
   WeeklyTask,
 } from '@/types/study-nook';
 import {
+  computeGroupedSubjectSchedule,
   getDateForLectureScheduleDay,
   getLectureScheduleDayNumber,
   getLocalTodayISO,
@@ -318,11 +319,25 @@ export function applyStudyAction(
           ? start_from_day
           : existingForSubject.reduce((max, l) => Math.max(max, l.lecture_schedule_day ?? 0), 0) +
             1;
+      const importedDayByLecNum = new Map<string, { dayNum: number; dateISO: string | null }>();
+      for (const existing of existingForSubject) {
+        const key = existing.lecture_number.trim().toLowerCase();
+        if (key && existing.scheduled_date && !importedDayByLecNum.has(key)) {
+          importedDayByLecNum.set(key, {
+            dayNum:
+              existing.lecture_schedule_day ??
+              getLectureScheduleDayNumber(existing.scheduled_date, subject.schedule_start_date) ??
+              1,
+            dateISO: existing.scheduled_date,
+          });
+        }
+      }
 
       for (const row of rows) {
         nextSeq += 1;
         let schedDate: string | null = null;
         let schedDay: number | null = row.lecture_schedule_day ?? null;
+        const rowNumKey = (row.lecture_number ?? '').trim().toLowerCase();
 
         if (row.scheduled_date && isValidISODate(row.scheduled_date)) {
           schedDate = row.scheduled_date;
@@ -330,9 +345,18 @@ export function applyStudyAction(
         } else if (schedDay !== null && schedDay >= 1) {
           schedDate = getDateForLectureScheduleDay(subject.schedule_start_date, schedDay);
         } else if (auto_schedule) {
-          schedDay = nextDay;
-          schedDate = getDateForLectureScheduleDay(subject.schedule_start_date, schedDay);
-          nextDay += 1;
+          const existingSlot = rowNumKey ? importedDayByLecNum.get(rowNumKey) : undefined;
+          if (existingSlot) {
+            schedDay = existingSlot.dayNum;
+            schedDate = existingSlot.dateISO;
+          } else {
+            schedDay = nextDay;
+            schedDate = getDateForLectureScheduleDay(subject.schedule_start_date, schedDay);
+            nextDay += 1;
+            if (rowNumKey) {
+              importedDayByLecNum.set(rowNumKey, { dayNum: schedDay, dateISO: schedDate });
+            }
+          }
         }
 
         const created: Lecture = {
@@ -383,32 +407,24 @@ export function applyStudyAction(
     case 'auto_schedule_subject': {
       const subject = db.subjects.find((s) => s.id === action.subject_id);
       if (!subject) throw new ValidationError('Subject not found.');
-      const subjectLectures = db.lectures
-        .filter((l) => l.subject_id === action.subject_id)
-        .sort((a, b) => a.sequence_order - b.sequence_order);
+      const subjectLectures = db.lectures.filter((l) => l.subject_id === action.subject_id);
+      const assignments = computeGroupedSubjectSchedule(
+        subjectLectures,
+        subject.schedule_start_date,
+        action.only_unscheduled
+      );
 
-      let nextDay = action.only_unscheduled
-        ? subjectLectures.reduce((max, l) => Math.max(max, l.lecture_schedule_day ?? 0), 0) + 1
-        : 1;
-
-      const updatedById = new Map<string, Lecture>();
-      for (const lec of subjectLectures) {
-        if (action.only_unscheduled && lec.scheduled_date) {
-          continue;
-        }
-        const dayNum = nextDay;
-        nextDay += 1;
-        const dateISO = getDateForLectureScheduleDay(subject.schedule_start_date, dayNum);
-        updatedById.set(lec.id, {
+      db.lectures = db.lectures.map((lec) => {
+        const assigned = assignments.get(lec.id);
+        if (!assigned) return lec;
+        return {
           ...lec,
-          lecture_schedule_day: dayNum,
-          scheduled_date: dateISO,
-          original_scheduled_date: lec.original_scheduled_date ?? dateISO,
+          lecture_schedule_day: assigned.lecture_schedule_day,
+          scheduled_date: assigned.scheduled_date,
+          original_scheduled_date: assigned.original_scheduled_date,
           updated_at: now,
-        });
-      }
-
-      db.lectures = db.lectures.map((l) => updatedById.get(l.id) ?? l);
+        };
+      });
       return db;
     }
 

@@ -1,3 +1,9 @@
+export const PERSISTENT_SUPABASE_COOKIE_OPTIONS = {
+  path: '/',
+  sameSite: 'lax' as const,
+  maxAge: 60 * 60 * 24 * 365, // 365 days persistent login across restarts
+};
+
 export function isSupabaseConfigured(): boolean {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();

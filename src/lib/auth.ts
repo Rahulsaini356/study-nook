@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { isSupabaseConfigured } from './supabase/config';
 
 export const LOCAL_SESSION_COOKIE_NAME = 'study_nook_local_session';
-const LOCAL_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const LOCAL_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 90; // 90 days
 
 export interface OwnerConfig {
   ownerEmail: string | null;

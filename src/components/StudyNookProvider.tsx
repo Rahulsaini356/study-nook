@@ -164,15 +164,48 @@ export function StudyNookProvider({ children }: { children: React.ReactNode }) {
     };
   }, [applyUnauthenticatedState, notify]);
 
+  // Keep Supabase session refreshed in the background so the owner does not have to log in repeatedly
+  useEffect(() => {
+    if (!meta.supabaseConfigured || !meta.userId) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    void supabase.auth.startAutoRefresh();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void supabase.auth.getSession();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.auth.stopAutoRefresh();
+    };
+  }, [meta.supabaseConfigured, meta.userId]);
+
   const dispatch = useCallback(
     async (action: StudyAction, successMessage?: string): Promise<boolean> => {
       setSaving(true);
       try {
-        const res = await fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(action),
-        });
+        const sendRequest = () =>
+          fetch('/api/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(action),
+          });
+
+        let res = await sendRequest();
+        if (res.status === 401 && meta.supabaseConfigured) {
+          const supabase = createSupabaseBrowserClient();
+          if (supabase) {
+            const { data: refreshed } = await supabase.auth.refreshSession();
+            if (refreshed.session) {
+              res = await sendRequest();
+            }
+          }
+        }
+
         const data = await res.json();
         if (res.status === 401 || res.status === 403) {
           applyUnauthenticatedState(meta, data.error || 'Session expired. Please sign in again.');
